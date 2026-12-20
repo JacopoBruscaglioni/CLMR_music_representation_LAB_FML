@@ -129,7 +129,7 @@ def main():
         file_list=dummy_file_list,
         augmentation_pipeline=pipeline,
         eval_mode=True,
-        num_segments=10, ### da 10 a 30
+        num_segments=5, ### da 10 a 30
     )
 
     print(f"\nAvvio classificazione su {len(eval_dataset)} tracce ({args.mode})...\n")

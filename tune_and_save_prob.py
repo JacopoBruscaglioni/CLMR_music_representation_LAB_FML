@@ -5,6 +5,7 @@ di ottimizzazione e il numero ottimale di segmenti TTA per il Linear Probe.
 Genera una suite completa di grafici comparativi per l'analisi dei risultati.
 """
 
+import argparse
 import os
 import csv
 import itertools
@@ -25,6 +26,7 @@ from src import (
     load_checkpoint,
     GTZAN_GENRES,
 )
+from src.models import AudioMLPClassifier
 
 
 def evaluate_model(classifier, X_test_grouped, y_test, device, num_segments=None):
@@ -51,7 +53,7 @@ def evaluate_model(classifier, X_test_grouped, y_test, device, num_segments=None
     return top1, top3, auc, preds
 
 
-def plot_comparative_suite(records, history_loss, best_config, best_preds, y_test, genres, save_dir):
+def plot_comparative_suite(records, history_loss, best_config, best_preds, y_test, genres, save_dir, head_type="linear_probe"):
     """
     Genera una figura a 4 pannelli per documentare in modo chiaro
     l'impatto di ottimizzatori, learning rate, regolarizzazione e TTA.
@@ -150,29 +152,38 @@ def plot_comparative_suite(records, history_loss, best_config, best_preds, y_tes
     ax4.set_ylabel("Genere Reale", fontsize=11)
     ax4.set_xlabel("Genere Predetto", fontsize=11)
 
-    plt.suptitle("Analisi Comparativa Iperparametri & TTA per CLMR Linear Probe", fontsize=16, fontweight="bold", y=0.98)
-    
-    out_path = os.path.join(save_dir, "grid_search_complete_dashboard.png")
+    if head_type == "mlp":
+        plt.suptitle("Analisi Comparativa Iperparametri & TTA per CLMR MLP", fontsize=16, fontweight="bold", y=0.98)
+    else:
+        plt.suptitle("Analisi Comparativa Iperparametri & TTA per CLMR Linear Probe", fontsize=16, fontweight="bold", y=0.98)
+
+    out_path = os.path.join(save_dir, f"{head_type}_grid_search_complete_dashboard.png")
     plt.savefig(out_path, dpi=300, bbox_inches="tight")
     plt.close()
     print(f"\n[Dashboard] Dashboard comparativa salvata in: {out_path}")
 
 
 def main():
+    parser = argparse.ArgumentParser(description="Grid Search Linear Probe / MLP  su Feature CLMR Pre-estratte")
+    parser.add_argument("--use_mlp", action="store_true", help="Usa testa MLP con hidden layer invece di singolo lineare")
+    parser.add_argument("--hidden_dim", type=int, default=256, help="Dimensione hidden layer per MLP (default: 256)")
+    parser.add_argument("--dropout", type=float, default=0.3, help="Dropout per MLP (default: 0.3)")
+    args = parser.parse_args()
+
     device = get_device()
     checkpoint_path = "checkpoints/clmr_best_backbone.pt"
     data_dir = "data/genres_original"
-    output_probe_path = "checkpoints/linear_probe_best.pt"
+    head_type = "mlp" if args.use_mlp else "linear_probe"
+    output_probe_path = f"checkpoints/{head_type}_best.pt"
     reports_dir = "reports"
     os.makedirs("checkpoints", exist_ok=True)
     os.makedirs(reports_dir, exist_ok=True)
 
-    EPOCHS = 250
     BATCH_SIZE = 64
     MAX_SEGMENTS = 30
 
     print("\n" + "=" * 65)
-    print(" GRID SEARCH LINEAR PROBE: RICERCA CONFIGURAZIONE & SEGMENTI")
+    print(f" GRID SEARCH {head_type.upper()}: RICERCA CONFIGURAZIONE & SEGMENTI")
     print(f" Dispositivo attivo: {device}")
     print(f" Backbone in uso:    {checkpoint_path}")
     print("=" * 65)
@@ -192,6 +203,10 @@ def main():
     for p in encoder.parameters():
         p.requires_grad = False
 
+    # Per il Linear Probe un fattore di scala x10 aiuta a dilatare i logits.
+    # Per l'MLP (che include BatchNorm), la norma unitaria standard è ottimale.
+    scale_factor = 1.0 if args.use_mlp else 10.0
+
     # 1. Estrazione Feature Offline
     print("\n[1/3] Estrazione feature del Train Set...")
     train_feats, train_targets = [], []
@@ -203,7 +218,7 @@ def main():
 
     X_train_raw = torch.cat(train_feats, dim=0)
     y_train = torch.cat(train_targets, dim=0)
-    X_train = torch.nn.functional.normalize(X_train_raw, p=2, dim=-1)
+    X_train = torch.nn.functional.normalize(X_train_raw, p=2, dim=-1)* scale_factor
 
     print(f"[2/3] Estrazione feature del Test Set (fino a {MAX_SEGMENTS} segmenti)...")
     test_feats_grouped = []
@@ -213,7 +228,7 @@ def main():
             B, S, C, H, W = multi_specs.shape
             specs_flat = multi_specs.view(B * S, C, H, W).to(device)
             feats = encoder.encode(specs_flat)
-            feats = torch.nn.functional.normalize(feats, p=2, dim=-1)
+            feats = torch.nn.functional.normalize(feats, p=2, dim=-1)* scale_factor
             test_feats_grouped.append(feats.view(B, S, -1).cpu())
             test_targets_list.append(targets.cpu())
 
@@ -224,12 +239,23 @@ def main():
     train_loader_fast = DataLoader(train_dataset, batch_size=BATCH_SIZE, shuffle=True)
 
     # 2. Griglia di Iperparametri
-    param_grid = {
-        "lr": [0.03, 0.05, 0.1],
-        "weight_decay": [0.0, 1e-4],
-        "optimizer": ["AdamW", "SGD"],
-        "num_segments": [1, 5, 10, 15, 20, 30]
-    }
+    if args.use_mlp:
+        EPOCHS = 40  # Meno epoche per MLP, più lento da convergere
+        param_grid = {
+            "lr": [0.0005, 0.001, 0.005],           # LR 100 volte più basso rispetto al linear probe
+            "weight_decay": [1e-4, 1e-3, 1e-2],     # Forte regolarizzazione L2 contro l'overfitting
+            "optimizer": ["AdamW"],                 # AdamW è standard per MLP
+            "num_segments": [1, 5, 10, 15, 20, 30]
+        }
+        
+    else:
+        EPOCHS = 250
+        param_grid = {
+            "lr": [0.1, 0.15, 0.2],
+            "weight_decay": [0.0, 1e-4],
+            "optimizer": ["AdamW", "SGD"],
+            "num_segments": [1, 5, 10, 15, 20, 30]
+        }
 
     train_combinations = list(itertools.product(
         param_grid["lr"],
@@ -251,9 +277,20 @@ def main():
     criterion = nn.CrossEntropyLoss()
 
     for lr, wd, opt_name in train_combinations:
-        train_cfg_label = f"{opt_name}_lr{lr}_wd{wd}"
+        train_cfg_label = f"{opt_name}_lr_{lr}_wd_{wd}"
         torch.manual_seed(42)
-        classifier = AudioLinearClassifier(in_features=512, num_classes=len(GTZAN_GENRES)).to(device)
+        if args.use_mlp:
+            classifier = AudioMLPClassifier(
+                in_features=512, 
+                hidden_dim=args.hidden_dim, 
+                num_classes=len(GTZAN_GENRES),
+                dropout=args.dropout
+            ).to(device)
+        else:
+            classifier = AudioLinearClassifier(
+                in_features=512, 
+                num_classes=len(GTZAN_GENRES)
+            ).to(device)
         
         if opt_name == "AdamW":
             opt = optim.AdamW(classifier.parameters(), lr=lr, weight_decay=wd)
@@ -302,14 +339,14 @@ def main():
             if top1 > best_top1:
                 best_top1 = top1
                 best_config = full_cfg_name
-                best_state_dict = classifier.state_dict()
+                best_state_dict = np.copy.deepcopy(classifier.state_dict()) ### aassicura che il miglior modello sia salvato 
                 best_report = classification_report(y_test, preds, target_names=GTZAN_GENRES, digits=3, zero_division=0)
                 best_preds = preds
 
     # 3. Salvataggio miglior modello
     torch.save(best_state_dict, output_probe_path)
     print("\n" + "=" * 65)
-    print(" MIGLIORE CONFIGURAZIONE IDENTIFICATA")
+    print(f" MIGLIORE CONFIGURAZIONE IDENTIFICATA ({head_type.upper()})")
     print("=" * 65)
     print(f" Configurazione:  {best_config}")
     print(f" Top-1 Accuracy:  {best_top1:.2f}%")
@@ -319,7 +356,7 @@ def main():
     print("=" * 65)
 
     # 4. Esportazione CSV riassuntivo
-    csv_path = os.path.join(reports_dir, "grid_search_summary.csv")
+    csv_path = os.path.join(reports_dir, f"{head_type}_grid_search_summary.csv")
     with open(csv_path, mode="w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=list(records[0].keys()))
         writer.writeheader()
@@ -327,7 +364,7 @@ def main():
     print(f"[CSV] Tabella comparativa esportata in: {csv_path}")
 
     # 5. Generazione Dashboard Grafica
-    plot_comparative_suite(records, history_loss, best_config, best_preds, y_test, GTZAN_GENRES, reports_dir)
+    plot_comparative_suite(records, history_loss, best_config, best_preds, y_test, GTZAN_GENRES, reports_dir, head_type=head_type)
 
 
 if __name__ == "__main__":

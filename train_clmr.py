@@ -2,7 +2,7 @@
 train_clmr.py
 
 Script principale per il pre-training Contrastive Self-Supervised (CLMR).
-Addestra la ResNet-18 su GTZAN senza usare le etichette di genere musicale.
+Addestra la ResNet-18 senza usare le etichette di genere musicale.
 """
 
 import argparse
@@ -15,6 +15,9 @@ import torch.optim as optim
 import torch.nn as nn
 import torchaudio
 from tqdm import tqdm
+
+import csv 
+import matplotlib.pyplot as plt
 
 from src import (
     CLMRModel,
@@ -194,6 +197,15 @@ def main():
     best_val_loss = float("inf")
     start_time = time.time()
 
+    train_losses = []
+    val_losses = []
+    best_epoch = 0
+    reports_dir = "reports"
+    os.makedirs(reports_dir, exist_ok=True)
+
+
+
+
     for epoch in range(1, args.epochs + 1):
         epoch_start = time.time()
 
@@ -210,6 +222,10 @@ def main():
             f"Tempo: {elapsed:.1f}s"
         )
 
+
+        train_losses.append(train_loss)
+        val_losses.append(val_loss)
+
         # Salva se la validation loss migliora
         if val_loss < best_val_loss:
             best_val_loss = val_loss
@@ -222,6 +238,33 @@ def main():
                 checkpoint_dir=args.checkpoint_dir,
                 filename="clmr_best_backbone.pt",
             )
+############################################################ save plot
+    epochs_range = range(1, len(train_losses) + 1)
+    plt.figure(figsize=(10, 6))
+    plt.plot(epochs_range, train_losses, label="Train Loss (NT-Xent)", linewidth=2, color="#1f77b4")
+    plt.plot(epochs_range, val_losses, label="Validation Loss (NT-Xent)", linewidth=2, color="#ff7f0e")
+    plt.axvline(best_epoch, color="green", linestyle="--", alpha=0.7, label=f"Best Checkpoint (Epoca {best_epoch})")
+    plt.scatter([best_epoch], [best_val_loss], color="green", zorder=5)
+
+    plt.title("Pre-training CLMR: Train Loss vs Validation Loss", fontsize=14, fontweight="bold")
+    plt.xlabel("Epoca", fontsize=12)
+    plt.ylabel("NT-Xent Loss", fontsize=12)
+    plt.grid(True, linestyle=":", alpha=0.6)
+    plt.legend(fontsize=10)
+
+    plot_path = os.path.join(reports_dir, "clmr_pretrain_loss_curve.png")
+    plt.savefig(plot_path, dpi=300, bbox_inches="tight")
+    plt.close()
+
+    print(f"[Report] Grafico salvato in: {plot_path}")
+##################################################################################### save csv
+    csv_path = os.path.join("reports", "clmr_pretrain_history.csv")
+    with open(csv_path, mode="w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["epoch", "train_loss", "val_loss"])
+        for ep, (tr_l, va_l) in enumerate(zip(train_losses, val_losses), start=1):
+            writer.writerow([ep, tr_l, va_l])
+    print(f"[CSV] Storico delle loss salvato in: {csv_path}")
 
     tot_min = (time.time() - start_time) / 60
     print("\n" + "=" * 60)

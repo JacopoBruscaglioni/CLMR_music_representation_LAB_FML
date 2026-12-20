@@ -1,19 +1,19 @@
 file_name,top1_genre,top1_confidence_%,top2_genre,top2_confidence_%,top3_genre,top3_confidence_%
-"Alice_Sara_Ott_Suite_bergamasque,_L_75_Debussy_Suite_berga.flac",classical,100.0,jazz,0.0,country,0.0
-Bee Gees - Stayin Alive.flac,disco,65.6,pop,23.15,country,6.41
-Black Sabbath - Looking for Today (Remastered 2009).flac,jazz,46.87,country,29.83,pop,19.93
-Black Sabbath - The Wizard.flac,country,36.13,disco,19.74,jazz,19.1
-Bronski Beat - Hit That Perfect Beat (12_ Version).flac,disco,62.01,blues,11.34,reggae,7.5
-De La Soul - I Be Blowin.flac,reggae,65.46,jazz,20.86,classical,9.22
-Dr. Dre - Still D.R.E.flac,pop,86.03,reggae,10.15,classical,3.33
-Guru - Feel The Music.flac,hiphop,41.7,pop,26.72,reggae,24.92
-Guru - Lifesaver.flac,hiphop,53.48,reggae,23.18,pop,16.68
-Iron Maiden - Invasion.flac,disco,50.16,country,19.99,rock,13.23
-Iron Maiden - The Trooper (2015 Remaster).flac,pop,66.38,country,15.25,metal,7.23
-Israel Vibration - Cool And Calm (Album Version).flac,disco,63.35,hiphop,16.67,reggae,16.63
-James Brown - I m Real.flac,hiphop,40.14,reggae,28.5,disco,18.88
-Michael Jackson - Don't Stop 'Til You Get Enough.flac,disco,46.07,reggae,37.39,hiphop,16.54
-Nas - N.Y. State of Mind.flac,hiphop,81.1,reggae,18.9,metal,0.0
-Slayer - Raining Blood.flac,metal,47.16,hiphop,28.64,blues,17.52
-Snoop Dogg - G Funk Intro.flac,pop,53.87,disco,25.91,reggae,13.46
-Toby Keith - Should ve Been A Cowboy.flac,country,54.07,disco,37.31,rock,5.21
+"Alice_Sara_Ott_Suite_bergamasque,_L_75_Debussy_Suite_berga.flac",classical,96.33,jazz,3.17,country,0.18
+Bee Gees - Stayin Alive.flac,disco,39.3,pop,36.59,reggae,9.27
+Black Sabbath - Looking for Today (Remastered 2009).flac,jazz,47.28,pop,26.29,rock,7.03
+Black Sabbath - The Wizard.flac,jazz,59.86,classical,13.5,pop,12.68
+Bronski Beat - Hit That Perfect Beat (12_ Version).flac,hiphop,25.67,rock,23.22,metal,20.26
+De La Soul - I Be Blowin.flac,rock,30.41,blues,24.24,reggae,9.62
+Dr. Dre - Still D.R.E.flac,reggae,46.2,pop,20.62,disco,19.55
+Guru - Feel The Music.flac,pop,29.6,reggae,26.57,hiphop,23.81
+Guru - Lifesaver.flac,reggae,29.98,hiphop,26.37,rock,13.91
+Iron Maiden - Invasion.flac,disco,38.05,rock,28.35,country,8.57
+Iron Maiden - The Trooper (2015 Remaster).flac,pop,27.91,rock,24.59,jazz,11.3
+Israel Vibration - Cool And Calm (Album Version).flac,reggae,25.4,disco,24.01,rock,16.96
+James Brown - I m Real.flac,hiphop,57.17,reggae,31.6,disco,6.8
+Michael Jackson - Don't Stop 'Til You Get Enough.flac,reggae,38.17,hiphop,35.02,disco,18.43
+Nas - N.Y. State of Mind.flac,hiphop,51.13,reggae,37.58,rock,5.94
+Slayer - Raining Blood.flac,metal,42.91,rock,18.43,hiphop,12.57
+Snoop Dogg - G Funk Intro.flac,reggae,47.12,disco,25.54,pop,18.24
+Toby Keith - Should ve Been A Cowboy.flac,rock,43.96,country,14.55,disco,11.55

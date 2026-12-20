@@ -5,6 +5,26 @@ import torch
 import torch.nn as nn
 from torchvision.models import resnet18, ResNet18_Weights
 
+class AudioMLPClassifier(nn.Module):
+    """
+    Classificatore a 2 strati per il fine-tuning downstream.
+    Input:  vettore di feature h (512)
+    Output: logits per le 10 classi di genere musicale
+    """
+
+    def __init__(self, in_features: int = 512, hidden_dim: int = 256, num_classes: int = 10, dropout: float = 0.2):
+        super().__init__()
+        self.net = nn.Sequential(
+            nn.Linear(in_features, hidden_dim),
+            nn.BatchNorm1d(hidden_dim),
+            nn.ReLU(),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, num_classes),
+        )
+
+    def forward(self,x: torch.Tensor) -> torch.Tensor:
+        return self.net(x)
+
 
 class ProjectionHead(nn.Module):
     """
@@ -155,3 +175,8 @@ if __name__ == "__main__":
     logits = classifier(h)
     print(f"Classifier logits shape: {logits.shape}  (atteso: [{batch_size}, 10])")
     print("Modello validato correttamente!")
+
+    # Verifica MLP classifier
+    mlp_classifier = AudioMLPClassifier(in_features=512, hidden_dim=256, num_classes=10)
+    mlp_logits = mlp_classifier(h)
+    print(f"MLP Classifier logits shape: {mlp_logits.shape}  (atteso: [{batch_size}, 10])")
