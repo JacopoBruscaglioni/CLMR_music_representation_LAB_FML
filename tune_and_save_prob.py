@@ -10,6 +10,7 @@ import os
 import csv
 import itertools
 import torch
+import copy
 import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import TensorDataset, DataLoader
@@ -339,7 +340,7 @@ def main():
             if top1 > best_top1:
                 best_top1 = top1
                 best_config = full_cfg_name
-                best_state_dict = np.copy.deepcopy(classifier.state_dict()) ### aassicura che il miglior modello sia salvato 
+                best_state_dict = copy.deepcopy(classifier.state_dict()) ### aassicura che il miglior modello sia salvato 
                 best_report = classification_report(y_test, preds, target_names=GTZAN_GENRES, digits=3, zero_division=0)
                 best_preds = preds
 
