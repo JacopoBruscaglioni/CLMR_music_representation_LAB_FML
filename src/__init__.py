@@ -9,7 +9,7 @@ try:
     from src.dataset import (
         GTZAN_GENRES,
         GENRE_TO_IDX,
-        GTZANCLMRDataset,
+        AudioCLMRDataset,
         GTZANDownstreamDataset,
         get_clmr_dataloaders,
         get_downstream_dataloaders,
@@ -22,7 +22,7 @@ except ModuleNotFoundError:
     from dataset import (
             GTZAN_GENRES,
             GENRE_TO_IDX,
-            GTZANCLMRDataset,
+            AudioCLMRDataset,
             GTZANDownstreamDataset,
             get_clmr_dataloaders,
             get_downstream_dataloaders,
@@ -35,7 +35,7 @@ __all__ = [
     "AudioDataAugmentation",
     "GTZAN_GENRES",
     "GENRE_TO_IDX",
-    "GTZANCLMRDataset",
+    "AudioCLMRDataset",
     "GTZANDownstreamDataset",
     "get_clmr_dataloaders",
     "get_downstream_dataloaders",

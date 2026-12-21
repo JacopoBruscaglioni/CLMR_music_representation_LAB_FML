@@ -6,12 +6,16 @@ Gestione del dataset GTZAN per:
 - Valutazione downstream supervised (Linear Probing).
 """
 import os
-import sys
+import tarfile
+import shutil
 import tarfile
 import pandas as pd
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Tuple, Optional
+import subprocess
+from tqdm import tqdm
 
 import soundfile as sf
 import torch
@@ -22,6 +26,8 @@ try:
     from src.augmentations import AudioDataAugmentation
 except ModuleNotFoundError:
     from augmentations import AudioDataAugmentation
+
+
 
 
 # I 10 generi musicali canonici di GTZAN
@@ -248,9 +254,91 @@ def load_audio_file(audio_path: str, target_sr: int) -> torch.Tensor:
 
     return waveform
 
+def convert_files_to_wav_cache(
+    file_list: List[Tuple[str, int]],
+    cache_dir: str,
+    target_sr: int = 22050,
+    min_samples: int = 65488,
+) -> List[Tuple[str, int]]:
+    """
+    Converte una sola volta i file (es. MP3) in WAV mono 16-bit a target_sr
+    dentro cache_dir per consentire il random seek istantaneo durante il training.
+    Se un file è già un WAV a target_sr o è già in cache, non viene riconvertito.
+    """
+    cache_root = Path(cache_dir)
+    cache_root.mkdir(parents=True, exist_ok=True)
+    has_ffmpeg = shutil.which("ffmpeg") is not None
 
-class GTZANCLMRDataset(Dataset):
-    def __init__(self, file_list: List[Tuple[str, int]],pipeline=None, target_samples: int = 65488, target_sr: int = 22050):
+    def _process_one(item: Tuple[str, int]) -> Optional[Tuple[str, int]]:
+        audio_path, label = item
+        src = Path(audio_path)
+
+        # Se è già un WAV con il sample rate corretto (es. GTZAN), usalo direttamente
+        if src.suffix.lower() == ".wav":
+            try:
+                info = sf.info(str(src))
+                if info.samplerate == target_sr and info.frames >= min_samples:
+                    return (str(src), label)
+            except Exception:
+                return None
+
+        # Mantiene la sottocartella (es. 000/000002.wav) per evitare collisioni di nomi
+        dst = cache_root / src.parent.name / f"{src.stem}.wav"
+        if dst.exists():
+            try:
+                if sf.info(str(dst)).frames >= min_samples:
+                    return (str(dst), label)
+            except Exception:
+                dst.unlink(missing_ok=True)
+
+        dst.parent.mkdir(parents=True, exist_ok=True)
+
+        if has_ffmpeg:
+            cmd = [
+                "ffmpeg", "-y", "-v", "error",
+                "-i", str(src),
+                "-ac", "1",
+                "-ar", str(target_sr),
+                "-sample_fmt", "s16",
+                str(dst),
+            ]
+            res = subprocess.run(cmd)
+            if res.returncode != 0 or not dst.exists():
+                return None
+        else:
+            # Fallback senza ffmpeg (usa load_audio_file + soundfile)
+            try:
+                waveform = load_audio_file(str(src), target_sr)
+                if waveform.shape[-1] < min_samples:
+                    return None
+                sf.write(str(dst), waveform.squeeze(0).numpy(), target_sr, subtype="PCM_16")
+            except Exception:
+                return None
+
+        try:
+            if sf.info(str(dst)).frames >= min_samples:
+                return (str(dst), label)
+        except Exception:
+            dst.unlink(missing_ok=True)
+        return None
+
+    print(f"[Dataset] Verifica/creazione cache WAV ({target_sr} Hz mono) in '{cache_dir}'...")
+    workers = min(8, os.cpu_count() or 4)
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        results = list(tqdm(ex.map(_process_one, file_list), total=len(file_list), desc="Cache WAV"))
+
+    valid_files = [r for r in results if r is not None]
+    print(f"[Dataset] Cache WAV pronta: {len(valid_files)}/{len(file_list)} tracce valide.")
+    return valid_files
+
+class AudioCLMRDataset(Dataset):
+    def __init__(
+        self,
+        file_list: List[Tuple[str, int]],
+        pipeline=None,
+        target_samples: int = 65488,
+        target_sr: int = 22050,
+    ):
         self.file_list = file_list
         self.target_samples = int(target_samples)
         self.target_sr = int(target_sr)
@@ -269,15 +357,38 @@ class GTZANCLMRDataset(Dataset):
             return torch.nn.functional.pad(waveform, (0, self.target_samples - length))
         return waveform
 
+    def _read_two_wav_crops(self, audio_path: str) -> Optional[Tuple[torch.Tensor, torch.Tensor]]:
+        """Legge direttamente 2 ritagli casuali da un WAV a target_sr tramite seek()."""
+        with sf.SoundFile(audio_path, "r") as f:
+            if f.samplerate != self.target_sr or f.frames < self.target_samples:
+                return None
+
+            max_start = f.frames - self.target_samples
+            crops = []
+            for _ in range(2):
+                start = torch.randint(0, max_start + 1, (1,)).item()
+                f.seek(start)
+                data = f.read(self.target_samples, dtype="float32", always_2d=True)
+                tensor = torch.from_numpy(data.T)  # [channels, target_samples]
+                if tensor.shape[0] > 1:
+                    tensor = tensor.mean(dim=0, keepdim=True)
+                crops.append(tensor)
+            return crops[0], crops[1]
+
     def __getitem__(self, idx: int) -> Tuple[torch.Tensor, torch.Tensor]:
         for attempt in range(5):
             current_idx = (idx + attempt) % len(self.file_list)
             audio_path, _ = self.file_list[current_idx]
             try:
+                if audio_path.lower().endswith(".wav"):
+                    pair = self._read_two_wav_crops(audio_path)
+                    if pair is not None:
+                        return pair
+                    continue
+
                 waveform = load_audio_file(audio_path, self.target_sr)
                 if waveform.shape[-1] < self.target_samples:
                     continue
-                # La CPU estrae solo due ritagli grezzi senza applicare filtri pesanti
                 crop1 = self._get_random_crop(waveform)
                 crop2 = self._get_random_crop(waveform)
                 return crop1, crop2
@@ -286,7 +397,7 @@ class GTZANCLMRDataset(Dataset):
 
         dummy = torch.zeros((1, self.target_samples), dtype=torch.float32)
         return dummy, dummy
-
+    
 class GTZANDownstreamDataset(Dataset):
     """
     Dataset supervisionato per la fase a valle (Linear Probing).
@@ -316,16 +427,7 @@ class GTZANDownstreamDataset(Dataset):
         mean = log_mel.mean()
         std = log_mel.std().clamp(min=1e-6)
         return (log_mel - mean) / std
-
-    """ def _load_audio(self, audio_path: str) -> torch.Tensor:
-        waveform, sr = torchaudio.load(audio_path, backend="soundfile")
-        if waveform.shape[0] > 1:
-            waveform = torch.mean(waveform, dim=0, keepdim=True)
-        if sr != self.augmenter.sample_rate:
-            resampler = torchaudio.transforms.Resample(sr, self.augmenter.sample_rate)
-            waveform = resampler(waveform)
-        return waveform """
-
+    
     def __getitem__(self, idx: int):
         for attempt in range(3):
             audio_path, label = self.file_list[(idx + attempt) % len(self.file_list)]
@@ -361,14 +463,6 @@ class GTZANDownstreamDataset(Dataset):
             return torch.stack([dummy_spec] * self.num_segments), 0
         return dummy_spec, 0
 
-    def _spec_from_audio(self, audio_chunk: torch.Tensor) -> torch.Tensor:
-        """Converte un chunk audio in spettrogramma Log-Mel senza data augmentation stocastica."""
-        mel = self.augmenter.mel_transform(audio_chunk)
-        log_mel = self.augmenter.amplitude_to_db(mel)
-        mean = log_mel.mean()
-        std = log_mel.std().clamp(min=1e-6)
-        return (log_mel - mean) / std
-
 
 def get_clmr_dataloaders(
     data_dir: str,
@@ -379,9 +473,12 @@ def get_clmr_dataloaders(
     max_samples: Optional[int] = None,
     samples_per_genre: Optional[int] = None,
     metadata_path: str = "data/fma_metadata/tracks.csv",
+    use_wav_cache: bool = True,
 ) -> Tuple[DataLoader, DataLoader]:
     """
     Crea i DataLoader per il pre-training CLMR.
+    Con use_wav_cache=True converte automaticamente gli MP3 selezionati in WAV
+    mono a 22.05 kHz in una cartella cache adiacente per velocizzare il training.
     """
     if samples_per_genre is not None and "fma" in str(data_dir).lower():
         all_files = get_stratified_fma_files(
@@ -396,10 +493,10 @@ def get_clmr_dataloaders(
     if not all_files:
         raise FileNotFoundError(
             f"Nessun file audio trovato in '{data_dir}'. "
-            f"Assicurati che i file si trovino in sottocartelle con i nomi dei generi ({GTZAN_GENRES})."
+            f"Assicurati che i file si trovino nella cartella specificata."
         )
 
-    # Split deterministico con seed
+    # Shuffle deterministico + eventuale sottocampionamento PRIMA della conversione
     rng = torch.Generator().manual_seed(seed)
     shuffled_indices = torch.randperm(len(all_files), generator=rng).tolist()
 
@@ -407,34 +504,39 @@ def get_clmr_dataloaders(
         print(f"[Dataset] Sottocampionamento attivo: uso {max_samples} tracce su {len(all_files)} totali.")
         shuffled_indices = shuffled_indices[:max_samples]
 
-    val_size = int(len(all_files) * val_split)
-    train_indices = shuffled_indices[val_size:]
-    val_indices = shuffled_indices[:val_size]
+    selected_files = [all_files[i] for i in shuffled_indices]
 
-    train_files = [all_files[i] for i in train_indices]
-    val_files = [all_files[i] for i in val_indices]
+    # Conversione automatica in WAV cache (solo per i file effettivamente usati)
+    if use_wav_cache:
+        cache_dir = f"{str(Path(data_dir).resolve())}_wav_cache"
+        selected_files = convert_files_to_wav_cache(selected_files, cache_dir=cache_dir)
 
-    pipeline = AudioDataAugmentation()
+    val_size = int(len(selected_files) * val_split)
+    val_files = selected_files[:val_size]
+    train_files = selected_files[val_size:]
+
+    loader_kwargs = {
+        "batch_size": batch_size,
+        "num_workers": num_workers,
+        "drop_last": True,
+        "pin_memory": True,
+    }
+    if num_workers > 0:
+        loader_kwargs["persistent_workers"] = True
+        loader_kwargs["prefetch_factor"] = 2
 
     train_loader = DataLoader(
-        GTZANCLMRDataset(train_files, pipeline),
-        batch_size=batch_size,
+        AudioCLMRDataset(train_files),
         shuffle=True,
-        num_workers=num_workers,
-        drop_last=True,  # drop_last=True è cruciale per NT-Xent per avere matrici di forma costante
-        pin_memory=True  # Precarica in RAM per velocizzare l'addestramento
+        **loader_kwargs,
     )
     val_loader = DataLoader(
-        GTZANCLMRDataset(val_files, pipeline),
-        batch_size=batch_size,
+        AudioCLMRDataset(val_files),
         shuffle=False,
-        num_workers=num_workers,
-        drop_last=True,
-        pin_memory=True  # Precarica in RAM per velocizzare l'addestramento
+        **loader_kwargs,
     )
 
     return train_loader, val_loader
-
 
 def get_downstream_dataloaders(
     data_dir: str,

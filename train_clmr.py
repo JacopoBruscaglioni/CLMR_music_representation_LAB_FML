@@ -30,17 +30,22 @@ from src import (
 
 class GPUAudioPipeline(nn.Module):
     """Esegue estrazione Mel ed aumentazioni batch direttamente sulla GPU."""
-    def __init__(self, sample_rate=22050, n_fft=2048, hop_length=512, n_mels=64):
+    def __init__(self, sample_rate=22050, n_fft=1024, hop_length=512, n_mels=64):
         super().__init__()
         self.mel_transform = torchaudio.transforms.MelSpectrogram(
             sample_rate=sample_rate,
             n_fft=n_fft,
             hop_length=hop_length,
-            n_mels=n_mels
+            n_mels=n_mels,
+            power=2.0,
         )
-        self.amplitude_to_db = torchaudio.transforms.AmplitudeToDB()
+        self.amplitude_to_db = torchaudio.transforms.AmplitudeToDB(top_db=80.0)
+        self.freq_mask = torchaudio.transforms.FrequencyMasking(freq_mask_param=12, iid_masks=True)
+        self.time_mask = torchaudio.transforms.TimeMasking(time_mask_param=20, iid_masks=True)
 
     def augment_batch(self, x: torch.Tensor) -> torch.Tensor:
+        if not self.training:
+                    return x
         # 1. Random Gain (variazione ampiezza) sul batch in parallelo
         gains = (torch.rand(x.size(0), 1, 1, device=x.device) * 0.4) + 0.8  # [0.8, 1.2]
         x = x * gains
@@ -57,7 +62,17 @@ class GPUAudioPipeline(nn.Module):
         x = self.augment_batch(x)
         mel = self.mel_transform(x)
         mel_db = self.amplitude_to_db(mel)
-        return mel_db
+
+        # Standardizzazione Z-score per singolo campione (identica a spec_from_audio)
+        mean = mel_db.mean(dim=(-2, -1), keepdim=True)
+        std = mel_db.std(dim=(-2, -1), keepdim=True).clamp(min=1e-3)
+        norm_mel = (mel_db - mean) / std
+
+        if self.training:
+            norm_mel = self.freq_mask(norm_mel)
+            norm_mel = self.time_mask(norm_mel)
+
+        return norm_mel
 
 def parse_args():
     parser = argparse.ArgumentParser(
@@ -111,7 +126,6 @@ def train_one_epoch(model, dataloader, criterion, optimizer, gpu_pipeline, devic
     model.train()
     gpu_pipeline.train()
     total_loss = 0.0
-
     for batch_idx, (view_1, view_2) in enumerate(dataloader):
         # 1. Spostamento asincrono non bloccante in VRAM
         view_1 = view_1.to(device, non_blocking=True)
@@ -121,6 +135,7 @@ def train_one_epoch(model, dataloader, criterion, optimizer, gpu_pipeline, devic
         with torch.no_grad():
             feat_1 = gpu_pipeline(view_1)
             feat_2 = gpu_pipeline(view_2)
+
 
         # 3. Forward pass ResNet e calcolo loss
         optimizer.zero_grad()
@@ -138,7 +153,6 @@ def validate(model, dataloader, criterion, gpu_pipeline, device):
     model.eval()
     gpu_pipeline.eval()
     total_loss = 0.0
-
     with torch.no_grad():
         for view_1, view_2 in dataloader:
             view_1 = view_1.to(device, non_blocking=True)
@@ -228,6 +242,7 @@ def main():
 
         # Salva se la validation loss migliora
         if val_loss < best_val_loss:
+            best_epoch = epoch
             best_val_loss = val_loss
             save_checkpoint(
                 state_dict={
